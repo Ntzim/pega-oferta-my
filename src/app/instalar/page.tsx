@@ -29,6 +29,10 @@ export default function InstalarPage() {
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     setErro(null);
+    if (!aceite) {
+      setErro("Marque a caixa de aceite dos Termos de uso para criar a conta.");
+      return;
+    }
     setEnviando(true);
     try {
       const res = await fetch("/api/auth", {
@@ -50,7 +54,7 @@ export default function InstalarPage() {
   return (
     <TelaAcesso
       titulo="Vamos montar sua máquina de ofertas"
-      sub="Primeiro, a sua conta. Depois o WhatsApp, suas tags de afiliado e as fontes gratuitas, um por vez. Todo passo dá para pular."
+      sub="Primeiro, a sua conta (obrigatória: ela protege o painel). Depois o WhatsApp, suas tags de afiliado e as fontes gratuitas, um por vez, e esses dá para pular."
     >
       <form onSubmit={submit} className="ac-form">
         {erro && <p className="ac-aviso ac-aviso--erro">{erro}</p>}
@@ -113,7 +117,6 @@ export default function InstalarPage() {
             type="checkbox"
             checked={aceite}
             onChange={(e) => setAceite(e.target.checked)}
-            required
             style={{ marginTop: 3, width: 16, height: 16, flexShrink: 0 }}
           />
           <span className="ac-dica">
@@ -125,14 +128,14 @@ export default function InstalarPage() {
           </span>
         </label>
 
-        <button type="submit" disabled={enviando || !aceite} className="ac-botao">
+        <button type="submit" disabled={enviando} className="ac-botao">
           {enviando ? "Criando conta..." : "Criar conta e continuar"}
         </button>
 
         <div className="ac-linha-baixo">
           <span className="ac-dica">Banco local: SQLite (pasta dados/)</span>
-          <Link href="/" className="ac-link">
-            Pular por agora
+          <Link href="/entrar" className="ac-link">
+            Já tenho conta
           </Link>
         </div>
       </form>
