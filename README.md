@@ -320,7 +320,17 @@ docker compose up -d --build
 
 A porta é publicada só em `127.0.0.1:3000`. Para acessar de fora, use o mesmo proxy com HTTPS.
 
-O WhatsApp por QR precisa de uma máquina ligada o tempo todo: seu computador ou uma VPS.
+### Railway
+
+O `Dockerfile` sobe tudo num container só (painel + WhatsApp por QR + coletor de 20s + piloto automático).
+
+1. **New Project → Deploy from GitHub repo** e escolha este repositório (o `railway.json` já aponta para o `Dockerfile`).
+2. No serviço, **Settings → Volumes → Add Volume** com mount path **`/app/dados`**. Sem volume, banco, login e sessão do WhatsApp somem a cada deploy.
+3. **Settings → Networking → Generate Domain**. O domínio `*.up.railway.app` já é liberado sozinho; domínio próprio vai em `PEGA_HOSTS_PERMITIDOS`.
+4. Variáveis opcionais: `PEGA_HOSTS_PERMITIDOS`, `PEGA_OFERTA_API_KEY`, `PEGA_FUSO`.
+5. Mantenha **1 réplica**: o banco é SQLite e o WhatsApp só aceita uma conexão por sessão.
+
+O WhatsApp por QR precisa de uma máquina ligada o tempo todo: seu computador, uma VPS ou o Railway.
 
 ## Comandos
 

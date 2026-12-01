@@ -5,11 +5,11 @@ import path from "node:path";
 
 const filhos = [];
 
-function subir(nome, comando, args, cwd) {
+function subir(nome, comando, args, cwd, usarShell = process.platform === "win32") {
   const proc = spawn(comando, args, {
     cwd,
     stdio: "inherit",
-    shell: process.platform === "win32",
+    shell: usarShell,
   });
   proc.on("exit", (code) => {
     console.log(`[${nome}] encerrado (codigo ${code ?? 0})`);
@@ -19,7 +19,11 @@ function subir(nome, comando, args, cwd) {
 
 const raiz = process.cwd();
 const waDir = path.join(raiz, "servicos", "whatsapp");
-const appUrl = (process.env.APP_URL || "http://127.0.0.1:3000").replace(/\/+$/, "");
+const porta = Number(process.env.PORT) || 3000;
+const hostWeb = process.env.PEGA_HOST || "127.0.0.1";
+const appUrl = (process.env.APP_URL || `http://127.0.0.1:${porta}`).replace(/\/+$/, "");
+// O servico do WhatsApp fala com o painel por este endereco
+process.env.APP_URL = appUrl;
 const producao = process.argv.includes("--producao") || process.env.PEGA_PRODUCAO === "1";
 
 /** Segredo compartilhado entre painel, coletor e WhatsApp (dados/segredo-interno). */
@@ -64,7 +68,13 @@ if (producao && !fs.existsSync(path.join(raiz, ".next", "BUILD_ID"))) {
 console.log(
   `[tudo] Subindo pega-oferta ${producao ? "(PRODUCAO)" : "(desenvolvimento)"}: Web + WhatsApp QR + Coletor 20s + Piloto Automatico...`
 );
-subir("web", "npm", ["run", producao ? "start" : "dev"], raiz);
+if (producao) {
+  // Chama o next direto para respeitar PORT e PEGA_HOST (Railway/Docker usam 0.0.0.0 + PORT)
+  const nextBin = path.join(raiz, "node_modules", "next", "dist", "bin", "next");
+  subir("web", process.execPath, [nextBin, "start", "-H", hostWeb, "-p", String(porta)], raiz, false);
+} else {
+  subir("web", "npm", ["run", "dev"], raiz);
+}
 
 if (fs.existsSync(path.join(waDir, "node_modules"))) {
   subir("whatsapp", "npm", ["start"], waDir);

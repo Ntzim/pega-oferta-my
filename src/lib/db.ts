@@ -119,7 +119,7 @@ let dbInstance: DatabaseSync | null = null;
 export function getDb(): DatabaseSync {
   if (dbInstance) return dbInstance;
 
-  const dadosDir = path.join(process.cwd(), "dados");
+  const dadosDir = process.env.PEGA_DADOS_DIR?.trim() || path.join(process.cwd(), "dados");
   if (!fs.existsSync(dadosDir)) {
     fs.mkdirSync(dadosDir, { recursive: true });
   }

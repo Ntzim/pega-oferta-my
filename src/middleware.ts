@@ -34,6 +34,9 @@ function hostsPermitidos(): Set<string> {
   const lista = new Set(["localhost", "127.0.0.1", "::1"]);
   const appUrl = hostname(process.env.NEXT_PUBLIC_APP_URL || "");
   if (appUrl) lista.add(appUrl);
+  // Railway injeta o dominio publico do servico (xxx.up.railway.app)
+  const railway = hostname(process.env.RAILWAY_PUBLIC_DOMAIN || "");
+  if (railway) lista.add(railway);
   for (const h of (process.env.PEGA_HOSTS_PERMITIDOS || "").split(",")) {
     const nome = hostname(h);
     if (nome) lista.add(nome);
