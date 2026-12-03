@@ -63,6 +63,9 @@ function brl(v: number) {
   return new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(v);
 }
 
+/** Tetos do filtro "Até R$ X" na lista de ofertas (bom para grupos nichados por preço). */
+const FAIXAS_PRECO = [10, 20, 30, 50, 100, 200, 500];
+
 export default function OfertasPage() {
   const [ofertas, setOfertas] = useState<Oferta[]>([]);
   const [statusFiltro, setStatusFiltro] = useState("todas");
@@ -70,6 +73,8 @@ export default function OfertasPage() {
   const [nichoFiltro, setNichoFiltro] = useState("todos");
   const [pagina, setPagina] = useState(1);
   const [lojaFiltro, setLojaFiltro] = useState("todas");
+  /** Faixa de preco: "todos", "ate-<valor>" ou "acima-<valor>" */
+  const [precoFiltro, setPrecoFiltro] = useState("todos");
   const [busca, setBusca] = useState("");
   const [gavetaAberta, setGavetaAberta] = useState(false);
 
@@ -379,6 +384,26 @@ export default function OfertasPage() {
             <option value="awin">Awin</option>
           </select>
 
+          <select
+            value={precoFiltro}
+            onChange={(e) => {
+              setPrecoFiltro(e.target.value);
+              setPagina(1);
+            }}
+            aria-label="Filtrar por faixa de preço"
+            className="campo !min-h-[36px] !h-9 !w-auto !py-1 text-xs"
+          >
+            <option value="todos">Qualquer preço</option>
+            {FAIXAS_PRECO.map((v) => (
+              <option key={v} value={`ate-${v}`}>
+                Até R$ {v}
+              </option>
+            ))}
+            <option value={`acima-${FAIXAS_PRECO[FAIXAS_PRECO.length - 1]}`}>
+              Acima de R$ {FAIXAS_PRECO[FAIXAS_PRECO.length - 1]}
+            </option>
+          </select>
+
           <div className="relative">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-tinta-3" />
             <input
@@ -411,6 +436,14 @@ export default function OfertasPage() {
           }
           if (nichoFiltro !== "todos" && RE_NICHO[nichoFiltro]) {
             if (!RE_NICHO[nichoFiltro].test(o.titulo)) return false;
+          }
+          if (precoFiltro !== "todos") {
+            // Sem preco conhecido ("Ver loja") nao entra em nenhuma faixa
+            if (!(o.preco > 0)) return false;
+            const [tipo, valor] = precoFiltro.split("-");
+            const limite = Number(valor);
+            if (tipo === "ate" && o.preco > limite) return false;
+            if (tipo === "acima" && o.preco <= limite) return false;
           }
           return true;
         });
