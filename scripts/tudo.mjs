@@ -4,15 +4,31 @@ import fs from "node:fs";
 import path from "node:path";
 
 const filhos = [];
+let encerrando = false;
 
-function subir(nome, comando, args, cwd, usarShell = process.platform === "win32") {
+/**
+ * Sobe um servico. Com `reiniciar`, se ele morrer sozinho volta em seguida
+ * (5s, 10s, 20s... ate 1 min; a espera zera depois de 10 min de pe).
+ */
+function subir(nome, comando, args, cwd, reiniciar = false, quedas = 0) {
+  const inicio = Date.now();
   const proc = spawn(comando, args, {
     cwd,
     stdio: "inherit",
-    shell: usarShell,
+    // Chamando o node direto (caminho com espacos no Windows) nao precisa de shell
+    shell: process.platform === "win32" && comando !== process.execPath,
   });
-  proc.on("exit", (code) => {
-    console.log(`[${nome}] encerrado (codigo ${code ?? 0})`);
+  proc.on("exit", (code, sinal) => {
+    const i = filhos.indexOf(proc);
+    if (i >= 0) filhos.splice(i, 1);
+    console.log(`[${nome}] encerrado (codigo ${code ?? sinal ?? 0})`);
+    if (!reiniciar || encerrando) return;
+    const seguidas = Date.now() - inicio > 10 * 60_000 ? 0 : quedas + 1;
+    const espera = Math.min(60_000, 5_000 * 2 ** Math.max(0, seguidas - 1));
+    console.log(`[${nome}] ${new Date().toLocaleTimeString("pt-BR")} caiu; subindo de novo em ${espera / 1000}s...`);
+    setTimeout(() => {
+      if (!encerrando) subir(nome, comando, args, cwd, true, seguidas);
+    }, espera);
   });
   filhos.push(proc);
 }
@@ -71,13 +87,13 @@ console.log(
 if (producao) {
   // Chama o next direto para respeitar PORT e PEGA_HOST (Railway/Docker usam 0.0.0.0 + PORT)
   const nextBin = path.join(raiz, "node_modules", "next", "dist", "bin", "next");
-  subir("web", process.execPath, [nextBin, "start", "-H", hostWeb, "-p", String(porta)], raiz, false);
+  subir("web", process.execPath, [nextBin, "start", "-H", hostWeb, "-p", String(porta)], raiz);
 } else {
   subir("web", "npm", ["run", "dev"], raiz);
 }
 
 if (fs.existsSync(path.join(waDir, "node_modules"))) {
-  subir("whatsapp", "npm", ["start"], waDir);
+  subir("whatsapp", "npm", ["start"], waDir, true);
 } else {
   console.log("[tudo] servicos/whatsapp nao instalado. Rode: cd servicos/whatsapp && npm install");
 }
@@ -116,6 +132,7 @@ const timerColetor = setInterval(() => {
 // O Piloto Automatico agora roda dentro do proprio servidor (src/instrumentation.ts).
 
 function encerrar() {
+  encerrando = true;
   clearTimeout(inicioColetor);
   clearInterval(timerColetor);
   for (const p of filhos) {
