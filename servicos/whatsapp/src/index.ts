@@ -24,6 +24,7 @@ import makeWASocket, {
   Browsers,
   DisconnectReason,
   fetchLatestBaileysVersion,
+  fetchLatestWaWebVersion,
   isJidGroup,
   useMultiFileAuthState,
   type WASocket,
@@ -432,7 +433,12 @@ async function conectarInstancia(id = "principal", nome?: string) {
   try {
     await fs.mkdir(inst.sessaoDir, { recursive: true });
     const { state, saveCreds } = await useMultiFileAuthState(inst.sessaoDir);
-    const { version } = await fetchLatestBaileysVersion().catch(() => ({ version: undefined }));
+    // A versão publicada pelo Baileys pode ficar atrás da vigente do WhatsApp Web; o servidor
+    // então fecha a conexão (405) antes de mandar o QR. Prefere a versão atual do WhatsApp Web.
+    const web = await fetchLatestWaWebVersion({}).catch(() => null);
+    const { version } = web?.isLatest
+      ? web
+      : await fetchLatestBaileysVersion().catch(() => ({ version: undefined }));
 
     const s = makeWASocket({
       ...(version ? { version } : {}),
