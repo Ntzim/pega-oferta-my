@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { salvarFotoBase64 } from "@/lib/fotos-locais";
 import { gerarId, type Marca } from "@/lib/db";
 import { getDbV4 } from "@/lib/db-v4";
 import { parsearTextoOferta } from "@/lib/parser";
@@ -30,6 +31,8 @@ export async function POST(req: Request) {
     disparar?: boolean;
     origem_label?: string;
     imagem_url?: string;
+    /** Foto em base64 (ex.: a imagem do post no grupo espelhado). Usada se o link nao trouxer foto. */
+    imagem_base64?: string;
     criado_em?: string;
   };
 
@@ -54,7 +57,10 @@ export async function POST(req: Request) {
 
   const id = gerarId("ofr");
   const origemLabel = (body.origem_label || "").trim() || "API / Extensao";
-  const imagem = (body.imagem_url || "").trim() || parseada.imagem_url;
+  let imagem = (body.imagem_url || "").trim() || parseada.imagem_url;
+  if (!imagem && typeof body.imagem_base64 === "string" && body.imagem_base64) {
+    imagem = (await salvarFotoBase64(body.imagem_base64)) || "";
+  }
   const statusInicial = body.disparar ? "aprovada" : "nova";
 
   const criadoEm =

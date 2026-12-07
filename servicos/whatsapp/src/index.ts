@@ -23,10 +23,12 @@ import fsSync from "node:fs";
 import makeWASocket, {
   Browsers,
   DisconnectReason,
+  downloadMediaMessage,
   fetchLatestBaileysVersion,
   isJidGroup,
   S_WHATSAPP_NET,
   useMultiFileAuthState,
+  type WAMessage,
   type WASocket,
 } from "@whiskeysockets/baileys";
 import pino from "pino";
@@ -130,6 +132,33 @@ interface MsgCache {
   jid: string;
   texto: string;
   timestampMs: number;
+  /** Mensagem original, so quando tem foto (para baixar a imagem do produto). */
+  msgComFoto?: WAMessage;
+}
+
+const MAX_FOTO_BYTES = 8 * 1024 * 1024;
+
+/** Mensagem com imagem (foto + legenda), que e como os grupos de oferta postam. */
+function temFoto(msg: WAMessage): boolean {
+  const img = msg.message?.imageMessage;
+  if (!img) return false;
+  const tamanho = Number(img.fileLength || 0);
+  return !tamanho || tamanho <= MAX_FOTO_BYTES;
+}
+
+/** Baixa a foto do post em base64. null = sem foto ou falhou (a oferta entra so com o texto). */
+async function baixarFotoDaMensagem(msg: WAMessage): Promise<string | null> {
+  try {
+    const buf = (await comPrazo(
+      downloadMediaMessage(msg, "buffer", {}),
+      30_000,
+      "tempo esgotado ao baixar a foto"
+    )) as Buffer;
+    if (!buf?.length || buf.length > MAX_FOTO_BYTES) return null;
+    return buf.toString("base64");
+  } catch {
+    return null;
+  }
 }
 
 const logger = pino({ level: "silent" });
@@ -289,11 +318,13 @@ async function processarMensagemGrupoEspelhado(item: MsgCache) {
     /\b[A-Z]{3,}[0-9]{1,}[A-Z0-9]*\b/.test(texto);
 
   if (temLink) {
+    const imagemBase64 = item.msgComFoto ? await baixarFotoDaMensagem(item.msgComFoto) : null;
     await fetch(`${APP_URL}/api/v1/ofertas`, {
       method: "POST",
       headers: CABECALHOS_PAINEL,
       body: JSON.stringify({
         texto,
+        ...(imagemBase64 ? { imagem_base64: imagemBase64 } : {}),
         disparar: false,
         origem_label: origemLabel,
         criado_em: criadoEm,
@@ -625,6 +656,7 @@ async function conectarInstancia(id = "principal", nome?: string) {
           jid,
           texto,
           timestampMs: extrairTimestampMs(msg.messageTimestamp),
+          ...(temFoto(msg as WAMessage) ? { msgComFoto: msg as WAMessage } : {}),
         };
         guardarNoHistorico(item);
         if (gruposEspelhados.has(jid)) {
@@ -665,6 +697,7 @@ async function conectarInstancia(id = "principal", nome?: string) {
           jid,
           texto,
           timestampMs: extrairTimestampMs(msg.messageTimestamp),
+          ...(temFoto(msg as WAMessage) ? { msgComFoto: msg as WAMessage } : {}),
         };
         guardarNoHistorico(item);
         if (gruposEspelhados.has(jid)) {
