@@ -66,6 +66,13 @@ function brl(v: number) {
 /** Tetos do filtro "Até R$ X" na lista de ofertas (bom para grupos nichados por preço). */
 const FAIXAS_PRECO = [10, 20, 30, 50, 100, 200, 500];
 
+interface GrupoDestino {
+  jid: string;
+  nome: string;
+  instancia: string;
+  ativo: boolean;
+}
+
 export default function OfertasPage() {
   const [ofertas, setOfertas] = useState<Oferta[]>([]);
   const [statusFiltro, setStatusFiltro] = useState("todas");
@@ -84,6 +91,12 @@ export default function OfertasPage() {
   const [carregandoParse, setCarregandoParse] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [disparandoId, setDisparandoId] = useState<string | null>(null);
+  // Disparo manual: escolhe em quais grupos mandar
+  const [ofertaDisparo, setOfertaDisparo] = useState<Oferta | null>(null);
+  const [gruposDestino, setGruposDestino] = useState<GrupoDestino[]>([]);
+  const [carregandoGrupos, setCarregandoGrupos] = useState(false);
+  const [destinosSel, setDestinosSel] = useState<string[]>([]);
+  const [avisoDisparo, setAvisoDisparo] = useState<{ ok: boolean; texto: string } | null>(null);
   const [ofertaCard, setOfertaCard] = useState<Oferta | null>(null);
   const [identidade, setIdentidade] = useState({ arroba: "@pegaoferta", logo: "" });
   const [contagem, setContagem] = useState<Record<string, number>>({});
@@ -187,13 +200,87 @@ export default function OfertasPage() {
     }
   }
 
-  async function disparar(id: string) {
+  /** Abre a gaveta com os grupos para escolher onde mandar a oferta. */
+  async function abrirDisparo(oferta: Oferta) {
+    setOfertaDisparo(oferta);
+    setAvisoDisparo(null);
+    setCarregandoGrupos(true);
+    try {
+      const res = await fetch("/api/grupos");
+      const d = (await res.json().catch(() => ({}))) as { grupos?: GrupoDestino[] };
+      const lista = d.grupos || [];
+      setGruposDestino(lista);
+      // Ja deixa marcados os grupos ligados (o usuario desmarca o que nao quiser)
+      setDestinosSel((prev) => {
+        const validos = prev.filter((j) => lista.some((g) => g.jid === j));
+        return validos.length ? validos : lista.filter((g) => g.ativo).map((g) => g.jid);
+      });
+    } finally {
+      setCarregandoGrupos(false);
+    }
+  }
+
+  /** Manda nos grupos marcados (um pedido por numero de WhatsApp). */
+  async function enviarNosGrupos() {
+    if (!ofertaDisparo || destinosSel.length === 0 || disparandoId) return;
+    const id = ofertaDisparo.id;
     setDisparandoId(id);
-    setFeedback(null);
+    setAvisoDisparo(null);
+    try {
+      const porInstancia = new Map<string, string[]>();
+      for (const jid of destinosSel) {
+        const inst = gruposDestino.find((g) => g.jid === jid)?.instancia || "";
+        porInstancia.set(inst, [...(porInstancia.get(inst) || []), jid]);
+      }
+      let enviados = 0;
+      let total = 0;
+      let simulado = false;
+      const erros: string[] = [];
+      for (const [instancia, destinos] of porInstancia) {
+        const res = await fetch(`/api/ofertas/${id}/disparar`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ destinos, ...(instancia ? { instancia } : {}) }),
+        });
+        const d = (await res.json().catch(() => ({}))) as {
+          ok?: boolean;
+          status?: string;
+          detalhe?: string;
+          erro?: string;
+          enviados?: number;
+          total?: number;
+        };
+        enviados += Number(d.enviados) || 0;
+        total += Number(d.total) || destinos.length;
+        if (d.status === "simulado") simulado = true;
+        if (!d.ok) erros.push(d.erro || d.detalhe || "Falha ao enviar.");
+      }
+      if (simulado) {
+        setAvisoDisparo({ ok: true, texto: "Modo teste: envio só simulado, nada saiu nos grupos." });
+      } else if (enviados > 0) {
+        setAvisoDisparo({
+          ok: erros.length === 0,
+          texto: `Enviada em ${enviados} de ${total} grupo(s).${erros.length ? ` ${erros.join(" ")}` : ""}`,
+        });
+      } else {
+        setAvisoDisparo({ ok: false, texto: erros.join(" ") || "Nada foi enviado." });
+      }
+      await carregar();
+    } finally {
+      setDisparandoId(null);
+    }
+  }
+
+  /** Sem grupos na Esteira: usa as conexoes cadastradas (Telegram, Evolution, Z-API, webhook). */
+  async function dispararPelasConexoes() {
+    if (!ofertaDisparo || disparandoId) return;
+    const id = ofertaDisparo.id;
+    setDisparandoId(id);
+    setAvisoDisparo(null);
     try {
       const res = await fetch(`/api/ofertas/${id}/disparar`, { method: "POST" });
-      const data = (await res.json()) as { detalhe?: string; status?: string };
-      setFeedback(data.detalhe || `Status: ${data.status}`);
+      const data = (await res.json().catch(() => ({}))) as { ok?: boolean; detalhe?: string; status?: string };
+      setAvisoDisparo({ ok: Boolean(res.ok && data.ok), texto: data.detalhe || `Status: ${data.status}` });
       await carregar();
     } finally {
       setDisparandoId(null);
@@ -548,7 +635,7 @@ export default function OfertasPage() {
                 <div className="mt-4 flex items-center gap-2 border-t border-linha pt-3.5">
                   <button
                     type="button"
-                    onClick={() => disparar(o.id)}
+                    onClick={() => abrirDisparo(o)}
                     disabled={disparandoId === o.id}
                     className="inline-flex h-9 flex-1 items-center justify-center gap-1.5 rounded-[9px] bg-acao px-3 text-xs font-semibold text-acao-texto transition hover:bg-acao-forte disabled:opacity-60"
                   >
@@ -619,6 +706,100 @@ export default function OfertasPage() {
           </>
         );
       })()}
+
+      <Gaveta
+        aberta={Boolean(ofertaDisparo)}
+        aoFechar={() => setOfertaDisparo(null)}
+        sobrelinha="DISPARAR AGORA"
+        titulo="Enviar nos grupos"
+        subtitulo={ofertaDisparo ? ofertaDisparo.titulo : undefined}
+      >
+        <div className="space-y-4">
+          {carregandoGrupos ? (
+            <p className="text-sm text-tinta-3">Carregando seus grupos...</p>
+          ) : gruposDestino.length === 0 ? (
+            <div className="space-y-3">
+              <p className="rounded-[10px] border border-linha bg-fundo p-3 text-xs text-tinta-3">
+                Você ainda não tem grupos na Esteira. Adicione seus grupos do WhatsApp em{" "}
+                <a href="/fila" className="font-semibold text-fogo underline">
+                  Esteira
+                </a>{" "}
+                ou use as conexões cadastradas (Telegram, Evolution, Z-API ou webhook).
+              </p>
+              <button
+                type="button"
+                onClick={dispararPelasConexoes}
+                disabled={Boolean(disparandoId)}
+                className="inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-[10px] border border-linha-forte bg-superficie px-4 text-xs font-semibold text-tinta transition hover:bg-rebaixo disabled:opacity-45"
+              >
+                <Send className="h-4 w-4" />
+                <span>{disparandoId ? "Enviando..." : "Disparar pelas conexões"}</span>
+              </button>
+            </div>
+          ) : (
+            <div>
+              <div className="mb-2 flex items-center justify-between">
+                <p className="text-xs font-semibold text-tinta-2">
+                  Escolha os grupos ({destinosSel.length} selecionados):
+                </p>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setDestinosSel(
+                      destinosSel.length === gruposDestino.length ? [] : gruposDestino.map((g) => g.jid)
+                    )
+                  }
+                  className="text-[11px] font-medium text-tinta-3 hover:text-tinta"
+                >
+                  {destinosSel.length === gruposDestino.length ? "Desmarcar todos" : "Marcar todos"}
+                </button>
+              </div>
+              <div className="max-h-64 space-y-1 overflow-y-auto rounded-[10px] border border-linha p-2">
+                {gruposDestino.map((g) => (
+                  <label
+                    key={g.jid}
+                    className="flex cursor-pointer items-center justify-between gap-2 rounded-[8px] px-2.5 py-1.5 text-xs hover:bg-fundo"
+                  >
+                    <span className="flex min-w-0 items-center gap-2">
+                      <input
+                        type="checkbox"
+                        checked={destinosSel.includes(g.jid)}
+                        onChange={() =>
+                          setDestinosSel((prev) =>
+                            prev.includes(g.jid) ? prev.filter((x) => x !== g.jid) : [...prev, g.jid]
+                          )
+                        }
+                        className="accent-fogo"
+                      />
+                      <span className="truncate font-medium text-tinta">{g.nome}</span>
+                    </span>
+                    {!g.ativo && <span className="text-[10px] text-tinta-3">pausado</span>}
+                  </label>
+                ))}
+              </div>
+              <button
+                type="button"
+                onClick={enviarNosGrupos}
+                disabled={Boolean(disparandoId) || destinosSel.length === 0}
+                className="mt-3 inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-[10px] bg-acao px-4 text-xs font-semibold text-acao-texto transition hover:bg-acao-forte disabled:opacity-45"
+              >
+                <Send className="h-4 w-4" />
+                <span>{disparandoId ? "Enviando..." : "Enviar agora"}</span>
+              </button>
+            </div>
+          )}
+
+          {avisoDisparo && (
+            <p
+              className={`rounded-[10px] border p-3 text-xs font-medium ${
+                avisoDisparo.ok ? "border-linha bg-ok-suave text-ok" : "border-linha bg-erro-suave text-erro"
+              }`}
+            >
+              {avisoDisparo.texto}
+            </p>
+          )}
+        </div>
+      </Gaveta>
 
       <Gaveta
         aberta={gavetaAberta}
