@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { EnderecoBloqueado, fetchSeguro } from "./rede-segura";
 import type { Marca } from "./db";
+import { produtoDoHtmlDaVitrineML } from "./vitrine-ml";
 
 export type LojaDetectada =
   | "amazon"
@@ -116,7 +117,7 @@ export function ehPaginaDeProduto(url: string): boolean {
   const loja = hostDeLoja(hostDoLink(url));
   if (!loja) return false;
   if (loja === "amazon") return /\/(dp|gp\/product|gp\/aw\/d)\/[A-Z0-9]{10}/i.test(url);
-  if (loja === "mercadolivre") return /\/p\/MLB\d+|MLB-?\d{7,}/i.test(url) && !ehVitrineML(url);
+  if (loja === "mercadolivre") return /\/p\/MLB\d+|\/up\/MLBU\d+|MLB-?\d{7,}/i.test(url) && !ehVitrineML(url);
   if (loja === "shopee") return /-i\.\d+\.\d+|\/product\/\d+\/\d+/.test(url);
   return /\/item\/\d+\.html/.test(url);
 }
@@ -211,22 +212,9 @@ function produtoUnicoNoHtml(html: string): string | null {
 
 /**
  * Link de afiliado do ML (meli.la, mercadolivre.com/sec) de outra pessoa abre a VITRINE dela
- * (/social/<perfil>?matt_tool=<tag dela>), nao o produto. A vitrine traz o produto em destaque
- * no card "card-featured": pega o link limpo do produto, sem a tag de ninguem.
+ * (/social/<perfil>?matt_tool=<tag dela>), nao o produto. Pega o link limpo do produto em
+ * destaque, sem a tag de ninguem (ver vitrine-ml).
  */
-function produtoDoHtmlDaVitrineML(htmlBruto: string): string | null {
-  const html = htmlBruto.replace(/\\u002F/gi, "/");
-  // So o card "card-featured" diz qual produto o link divulga. Sem ele (produto acabou, link
-  // de vitrine geral), NAO chuta: o carrossel da vitrine muda a cada acesso e mandaria o produto errado.
-  const inicio = html.indexOf('"id":"card-featured"');
-  if (inicio < 0) return null;
-  const trecho = html.slice(inicio, inicio + 40000);
-  const m =
-    trecho.match(/"url":"(?:https?:\/\/)?((?:www\.)?mercadolivre\.com\.br\/[^"?#]*\/p\/MLB\d+)/i) ||
-    trecho.match(/"url":"(?:https?:\/\/)?((?:produto|www)\.mercadolivre\.com\.br\/MLB-\d+[^"?#]*)/i);
-  return m ? `https://${m[1]}` : null;
-}
-
 export async function produtoDaVitrineML(urlVitrine: string): Promise<string | null> {
   if (!ehVitrineML(urlVitrine)) return null;
   const r = await abrir(urlVitrine);
@@ -240,6 +228,34 @@ export async function produtoDaVitrineML(urlVitrine: string): Promise<string | n
  * Se nao chegar na loja, devolve o ultimo endereco (e a oferta cai em "Sem link oficial de loja").
  */
 export async function desencurtarUrl(urlInicial: string): Promise<string> {
+  const pulos: string[] = [];
+  const final = await seguirPulos(urlInicial, pulos);
+  if (pulos.length > 1 || (pulos[0] && pulos[0] !== final)) {
+    if (trilhas.size > 1_000) trilhas.clear();
+    trilhas.set(final, pulos.filter((p) => p !== final));
+  }
+  return final;
+}
+
+/** Por onde o link passou ate chegar na loja, para a Sala de quebra mostrar. So os ultimos. */
+const lembrado = globalThis as typeof globalThis & { __pegaTrilhas?: Map<string, string[]> };
+const trilhas = (lembrado.__pegaTrilhas ??= new Map<string, string[]>());
+export const trilhaAte = (urlFinal: string) => trilhas.get(urlFinal) || [];
+
+/** A identificacao de afiliado que o link carrega, de quem quer que seja. "" = link limpo. */
+export function tagNoLink(url: string): string {
+  try {
+    const q = new URL(url).searchParams;
+    const shopee = q.get("utm_source") || "";
+    return (
+      q.get("tag") || q.get("matt_word") || (/^an_/.test(shopee) ? shopee.slice(3) : "") || q.get("aff_short_key") || q.get("aff_fcid")?.slice(0, 10) || ""
+    ).slice(0, 60);
+  } catch {
+    return "";
+  }
+}
+
+async function seguirPulos(urlInicial: string, pulos: string[]): Promise<string> {
   let atual = urlInicial.trim();
   if (!/^https?:\/\//i.test(atual)) return atual;
   const vistos = new Set<string>();
@@ -247,6 +263,7 @@ export async function desencurtarUrl(urlInicial: string): Promise<string> {
     if (chegouNaLoja(atual)) return atual;
     if (vistos.has(atual)) return atual;
     vistos.add(atual);
+    pulos.push(atual);
     const r = await abrir(atual);
     if (!r) return atual;
     if (r.status >= 300 && r.status < 400 && r.local) {
@@ -277,7 +294,7 @@ export function extrairHashDedup(urlStr: string, tituloFallback = ""): string {
 
   // Mercado Livre MLB ID
   if (loja === "mercadolivre") {
-    const m = urlStr.match(/(MLB-?\d{7,14})/i);
+    const m = urlStr.match(/(MLBU\d{7,14}|MLB-?\d{7,14})/i);
     if (m) return `mercadolivre:${m[1].replace("-", "").toUpperCase()}`;
   }
 
@@ -572,9 +589,9 @@ export function linkComTagDoUsuario(
   return false;
 }
 
+/** Criar o formatador e a parte lenta: um so serve para todos os precos. */
+const REAIS = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
+
 export function formatarMoeda(valor: number): string {
-  return new Intl.NumberFormat("pt-BR", {
-    style: "currency",
-    currency: "BRL",
-  }).format(valor);
+  return REAIS.format(valor);
 }

@@ -1,13 +1,12 @@
-node_modules
-servicos/whatsapp/node_modules
-.next
-out
+# Nada seu entra na imagem: banco, sessao do WhatsApp e chaves ficam fora
 .git
+.next
+**/node_modules
 dados
-.env
-.env.local
-*.log
-servicos/whatsapp/.sessao
-servicos/whatsapp/.sessao-*
-servicos/whatsapp/.espelho.json
+**/.sessao*
 servicos/whatsapp/.instancias.json
+servicos/whatsapp/.espelho.json
+.env
+.env.*
+!.env.example
+*.log

@@ -1,3 +1,4 @@
+import { lerCorpo } from "@/lib/corpo";
 import { getDb, type Oferta } from "@/lib/db";
 import { gerarArteStory, lerModeloArte, validarModelo } from "@/lib/arte-story";
 
@@ -15,7 +16,7 @@ const EXEMPLO = {
 
 /** Previa da arte do story com o modelo da tela (salvo ou nao), numa oferta real da fila. */
 export async function POST(req: Request) {
-  const body = (await req.json().catch(() => ({}))) as { modelo?: unknown; oferta_id?: string };
+  const body = await lerCorpo<{ modelo?: unknown; oferta_id?: string }>(req, "oferta_id");
   const r = body.modelo === undefined ? { modelo: lerModeloArte() } : validarModelo(body.modelo);
   if ("erro" in r) return Response.json({ erro: r.erro }, { status: 400 });
 
